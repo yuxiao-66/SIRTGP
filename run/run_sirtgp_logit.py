@@ -26,7 +26,7 @@ import torch
 import rpy2.robjects as ro
 import mat73
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import strange_funcs
 import model.SIRTGP_logit as sirtgp_logit
 from model.utils import save_pickle, load_pickle
@@ -143,7 +143,7 @@ def main():
         print("Starting fresh")
 
     X_train, X0_train, y_train, X_test, X0_test, y_test = load_data(args.subject_id, args.data_dir)
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     model = sirtgp_logit.SIRTGP_logit(
         y_train, X_train, X0_train,

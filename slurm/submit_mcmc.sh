@@ -27,7 +27,7 @@ MODEL=${1:?Usage: sbatch submit_mcmc.sh <model> <data_dir> <out_dir>}
 DATA_DIR=${2:?Usage: sbatch submit_mcmc.sh <model> <data_dir> <out_dir>}
 OUT_DIR=${3:?Usage: sbatch submit_mcmc.sh <model> <data_dir> <out_dir>}
 
-WORK_DIR=${WORK_DIR:-$(dirname "$(realpath "$0")")}
+WORK_DIR=${WORK_DIR:-$(dirname "$(dirname "$(realpath "$0")")")}
 
 mkdir -p logs "$OUT_DIR"
 
@@ -42,7 +42,7 @@ SUBJECT_ID=$((SLURM_ARRAY_TASK_ID / 3 + 1))
 CHAIN_ID=$((SLURM_ARRAY_TASK_ID % 3))
 
 echo "Model=$MODEL Subject=$SUBJECT_ID Chain=$CHAIN_ID"
-python "run_${MODEL}.py" \
+python "run/run_${MODEL}.py" \
     --subject_id "$SUBJECT_ID" \
     --chain_id   "$CHAIN_ID"   \
     --data_dir   "$DATA_DIR"   \

@@ -1,21 +1,24 @@
 """
-Run RTGP (probit link, no interaction term) MCMC chains on real EEG data.
+Run one RTGP-logit chain for a single subject.
 
-RTGP is SIRTGP with the interaction term disabled (w2 = 0, eta = 0).
-Uses fit_s() instead of fit_si().
+RTGP is SIRTGP with the channel-interaction term disabled (w2 fixed at 0, eta=0).
+All other settings are identical to SIRTGP-logit.
 
-Configuration:
-  - xisq = 1 (fixed, not updated)
-  - first_burnin = 0, second_burnin = 0
-  - mcmc_sample = 6000 (all iterations stored in checkpoint)
-  - Seed = chain_id (0/1/2) for reproducibility across Python, NumPy, PyTorch, and R
+Configuration
+-------------
+- Link function : logit (Pólya-Gamma augmentation)
+- xisq          : fixed at 1 (first_burnin=0, second_burnin=0)
+- Iterations    : 6000 total; first 5000 treated as burn-in during analysis
+- Output        : checkpoint every 1000 iters + final samples pickle
 
-Usage (typically submitted via submit_rtgp_probit.sh):
-  python run_rtgp_probit.py --subject_id 1 --chain_id 0
+Seed policy
+-----------
+Seeds all RNGs once on a fresh start using chain_id.  On resume, R's .Random.seed
+is restored from the checkpoint to avoid discontinuities in the MCMC trace.
 
-Output:
-  Checkpoint: <RESULTS_DIR>/real_rtgp_probit_checkpoint/<tag>_checkpoint.pickle
-  Samples:    <RESULTS_DIR>/real_rtgp_probit_samples/<tag>_samples.pickle
+Usage (typically submitted via submit_rtgp_logit.sh)
+----------------------------------------------------
+  python run_rtgp_logit.py --subject_id 1 --chain_id 0
 """
 
 import os, sys, argparse, random
@@ -24,20 +27,20 @@ import torch
 import rpy2.robjects as ro
 import mat73
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import strange_funcs
-import model.SIRTGP_probit as sirtgp_probit
+import model.SIRTGP_logit as sirtgp_logit
 from model.utils import save_pickle, load_pickle
 
 
 FIRST_BURNIN  = 0
 SECOND_BURNIN = 0
 MCMC_SAMPLE   = 6000
-BURNIN_CUTOFF = 5000  # analysis window: iterations [5000, 6000)
+BURNIN_CUTOFF = 5000
 
 
 def set_seed(seed):
-    """Fix all random seeds (Python, NumPy, PyTorch, R) for full reproducibility."""
+    """Fix Python / NumPy / PyTorch / R random seeds for reproducibility."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -62,33 +65,31 @@ def get_args():
 
 
 def load_data(subject_id, data_dir):
-    """Load EEG data for one subject, returning train/test tensors and Fisher-z pairwise correlations."""
+    """Load EEG data; X0 (interaction features) is computed but not used by RTGP."""
     file_path = os.path.join(data_dir, f"s{subject_id:02d}.mat")
     EEG = mat73.loadmat(file_path)
     X_train, y_train = strange_funcs.processRun2(EEG["train"])
     X_test,  y_test  = strange_funcs.processRun2(EEG["test"])
     K, T = X_train.shape[-2:]
     V0   = K * (K - 1) // 2
+
     X_train = X_train.reshape([-1, K, T])
     X_test  = X_test.reshape( [-1, K, T])
     y_train = y_train.reshape(-1)
     N_train, N_test = X_train.shape[0], X_test.shape[0]
+
     X0_train = np.zeros((N_train, V0))
     X0_test  = np.zeros((N_test,  V0))
-    for i in range(N_train):
-        idx = 0
-        for u in range(K - 1):
-            for v in range(u + 1, K):
-                X0_train[i, idx] = np.corrcoef(X_train[i, u], X_train[i, v])[0, 1]
-                idx += 1
-    for i in range(N_test):
-        idx = 0
-        for u in range(K - 1):
-            for v in range(u + 1, K):
-                X0_test[i, idx] = np.corrcoef(X_test[i, u], X_test[i, v])[0, 1]
-                idx += 1
+    for arr, X0 in [(X_train, X0_train), (X_test, X0_test)]:
+        for i in range(arr.shape[0]):
+            idx = 0
+            for u in range(K - 1):
+                for v in range(u + 1, K):
+                    X0[i, idx] = np.corrcoef(arr[i, u], arr[i, v])[0, 1]
+                    idx += 1
     X0_train = fisher_z(X0_train)
     X0_test  = fisher_z(X0_test)
+
     return (torch.from_numpy(X_train).float(), torch.from_numpy(X0_train).float(),
             torch.from_numpy(y_train).float(), torch.from_numpy(X_test).float(),
             torch.from_numpy(X0_test).float(), y_test)
@@ -96,22 +97,22 @@ def load_data(subject_id, data_dir):
 
 def main():
     args = get_args()
-    set_seed(args.chain_id)
 
-    ckpt_dir = os.path.join(args.out_dir, "real_rtgp_xi1_6k_checkpoint")
+    ckpt_dir   = os.path.join(args.out_dir, "real_rtgp_logit_xi1_6k_checkpoint")
+    out_dir    = os.path.join(args.out_dir, "real_rtgp_logit_xi1_6k_samples")
     os.makedirs(ckpt_dir, exist_ok=True)
-    tag        = f"s{args.subject_id:02d}_chain{args.chain_id}_RTGP_poly{args.poly}_a{args.a}_b{args.b}"
+    os.makedirs(out_dir,  exist_ok=True)
+
+    tag        = (f"s{args.subject_id:02d}_chain{args.chain_id}_RTGP_logit"
+                  f"_poly{args.poly}_a{args.a}_b{args.b}")
     ckpt_path  = os.path.join(ckpt_dir, f"{tag}_checkpoint.pickle")
-    out_dir    = os.path.join(args.out_dir, "real_rtgp_xi1_6k_samples")
-    os.makedirs(out_dir, exist_ok=True)
-    out_path   = os.path.join(out_dir, f"{tag}_samples.pickle")
+    out_path   = os.path.join(out_dir,  f"{tag}_samples.pickle")
     state_path = os.path.join(args.out_dir, f"{tag}_state.pickle")
 
     if os.path.exists(out_path):
         print(f"Already exists, skipping: {out_path}")
         sys.exit(0)
 
-    # Resume from checkpoint if one exists, otherwise start fresh
     start_iter  = 0
     init_kwargs = {"xisq": torch.ones(1)}
     ckpt        = None
@@ -125,17 +126,18 @@ def main():
             "init_beta_hat": s["beta_hat"],
             "init_w1":       s["w1"],
             "init_beta0":    s["beta0"],
-            "init_z":        s["z"],
+            "init_omega":    s["omega"],
             "xisq":          torch.ones(1),
         }
         print(f"Resuming from checkpoint at iter {start_iter}")
     else:
+        set_seed(args.chain_id)
         print("Starting fresh")
 
     X_train, X0_train, y_train, X_test, X0_test, y_test = load_data(args.subject_id, args.data_dir)
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-    model = sirtgp_probit.SIRTGP_probit(
+    model = sirtgp_logit.SIRTGP_logit(
         y_train, X_train, X0_train,
         poly_degree=args.poly, a=args.a, b=args.b,
         first_burnin=FIRST_BURNIN,
@@ -149,15 +151,19 @@ def main():
         for attr, val in ckpt['mcmc'].items():
             setattr(model, attr, val)
         model.loglik_y = ckpt['loglik_y']
+        # Restore R's RNG so PG / truncated-Normal draws continue organically.
+        if 'r_random_seed' in ckpt:
+            seed_vec = ', '.join(str(int(x)) for x in ckpt['r_random_seed'])
+            ro.r(f'.Random.seed <- as.integer(c({seed_vec}))')
 
-    # RTGP uses fit_s(): w2 is fixed at 0, interaction term eta is disabled
+    # fit_s: signal term only (w2=0, eta=0 fixed throughout)
     model.fit_s(mute=False, start_iter=start_iter,
                 checkpoint_every=1000, checkpoint_path=ckpt_path)
 
     state = {
         "e": model.e, "beta": model.beta, "beta_hat": model.beta_hat,
         "w1": model.w1, "beta0": model.beta0,
-        "xisq": model.xisq, "z": model.z,
+        "xisq": model.xisq, "omega": model.omega,
         "subject_id": args.subject_id, "chain_id": args.chain_id,
     }
     save_pickle(state, state_path)
@@ -168,10 +174,10 @@ def main():
     my_accu   = strange_funcs.evaluate_chr_accu(ypred.numpy(), y_test)
 
     samples = {
-        "mcmc_w1":        model.mcmc_w1,            # full 6000-iter trace
+        "mcmc_w1":        model.mcmc_w1,
         "mcmc_beta0":     model.mcmc_beta0,
-        "loglik_all":     model.loglik_y,            # full 6000-iter log-likelihood
-        "loglik_samples": model.loglik_y[BURNIN_CUTOFF:],   # post-burnin window
+        "loglik_all":     model.loglik_y,
+        "loglik_samples": model.loglik_y[BURNIN_CUTOFF:],
         "post_est":       post_res,
         "accu":           my_accu,
         "subject_id":     args.subject_id,

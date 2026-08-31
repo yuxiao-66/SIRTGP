@@ -1,5 +1,8 @@
 """
-Run SIRTGP (probit link) MCMC chains on real EEG data.
+Run RTGP (probit link, no interaction term) MCMC chains on real EEG data.
+
+RTGP is SIRTGP with the interaction term disabled (w2 = 0, eta = 0).
+Uses fit_s() instead of fit_si().
 
 Configuration:
   - xisq = 1 (fixed, not updated)
@@ -7,12 +10,12 @@ Configuration:
   - mcmc_sample = 6000 (all iterations stored in checkpoint)
   - Seed = chain_id (0/1/2) for reproducibility across Python, NumPy, PyTorch, and R
 
-Usage (typically submitted via submit_sirtgp_probit.sh):
-  python run_sirtgp_probit.py --subject_id 1 --chain_id 0
+Usage (typically submitted via submit_rtgp_probit.sh):
+  python run_rtgp_probit.py --subject_id 1 --chain_id 0
 
 Output:
-  Checkpoint: <RESULTS_DIR>/real_sirtgp_probit_checkpoint/<tag>_checkpoint.pickle
-  Samples:    <RESULTS_DIR>/real_sirtgp_probit_samples/<tag>_samples.pickle
+  Checkpoint: <RESULTS_DIR>/real_rtgp_probit_checkpoint/<tag>_checkpoint.pickle
+  Samples:    <RESULTS_DIR>/real_rtgp_probit_samples/<tag>_samples.pickle
 """
 
 import os, sys, argparse, random
@@ -21,7 +24,7 @@ import torch
 import rpy2.robjects as ro
 import mat73
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import strange_funcs
 import model.SIRTGP_probit as sirtgp_probit
 from model.utils import save_pickle, load_pickle
@@ -95,11 +98,11 @@ def main():
     args = get_args()
     set_seed(args.chain_id)
 
-    ckpt_dir = os.path.join(args.out_dir, "real_sirtgp_xi1_6k_checkpoint")
+    ckpt_dir = os.path.join(args.out_dir, "real_rtgp_xi1_6k_checkpoint")
     os.makedirs(ckpt_dir, exist_ok=True)
-    tag        = f"s{args.subject_id:02d}_chain{args.chain_id}_SIRTGP_probit_poly{args.poly}_a{args.a}_b{args.b}"
+    tag        = f"s{args.subject_id:02d}_chain{args.chain_id}_RTGP_poly{args.poly}_a{args.a}_b{args.b}"
     ckpt_path  = os.path.join(ckpt_dir, f"{tag}_checkpoint.pickle")
-    out_dir    = os.path.join(args.out_dir, "real_sirtgp_xi1_6k_samples")
+    out_dir    = os.path.join(args.out_dir, "real_rtgp_xi1_6k_samples")
     os.makedirs(out_dir, exist_ok=True)
     out_path   = os.path.join(out_dir, f"{tag}_samples.pickle")
     state_path = os.path.join(args.out_dir, f"{tag}_state.pickle")
@@ -118,23 +121,19 @@ def main():
         start_iter = ckpt['completed_iter']
         s = ckpt['state']
         init_kwargs = {
-            "init_e":          s["e"],
-            "init_beta_hat":   s["beta_hat"],
-            "init_eta":        s["eta"],
-            "init_eta_hat":    s["eta_hat"],
-            "init_w1":         s["w1"],
-            "init_w2":         s["w2"],
-            "init_sigma2_eta": s["sigma2_eta"],
-            "init_beta0":      s["beta0"],
-            "init_z":          s["z"],
-            "xisq":            torch.ones(1),
+            "init_e":        s["e"],
+            "init_beta_hat": s["beta_hat"],
+            "init_w1":       s["w1"],
+            "init_beta0":    s["beta0"],
+            "init_z":        s["z"],
+            "xisq":          torch.ones(1),
         }
         print(f"Resuming from checkpoint at iter {start_iter}")
     else:
         print("Starting fresh")
 
     X_train, X0_train, y_train, X_test, X0_test, y_test = load_data(args.subject_id, args.data_dir)
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     model = sirtgp_probit.SIRTGP_probit(
         y_train, X_train, X0_train,
@@ -151,39 +150,34 @@ def main():
             setattr(model, attr, val)
         model.loglik_y = ckpt['loglik_y']
 
-    # Checkpoint saved every 1000 iterations to allow resuming
-    model.fit_si(mute=False, start_iter=start_iter,
-                 checkpoint_every=1000, checkpoint_path=ckpt_path)
+    # RTGP uses fit_s(): w2 is fixed at 0, interaction term eta is disabled
+    model.fit_s(mute=False, start_iter=start_iter,
+                checkpoint_every=1000, checkpoint_path=ckpt_path)
 
     state = {
         "e": model.e, "beta": model.beta, "beta_hat": model.beta_hat,
-        "eta": model.eta, "eta_hat": model.eta_hat,
-        "w1": model.w1, "w2": model.w2,
-        "sigma2_eta": model.sigma2_eta, "beta0": model.beta0,
+        "w1": model.w1, "beta0": model.beta0,
         "xisq": model.xisq, "z": model.z,
         "subject_id": args.subject_id, "chain_id": args.chain_id,
     }
     save_pickle(state, state_path)
 
-    # Prediction using the last (MCMC_SAMPLE - BURNIN_CUTOFF) samples
     post_res  = model.post_means()
     post_pred = model.predict_score(X_test, X0_test)
     ypred     = post_pred.reshape(-1, 15, 2, 6)
     my_accu   = strange_funcs.evaluate_chr_accu(ypred.numpy(), y_test)
 
     samples = {
-        "mcmc_w1":         model.mcmc_w1,           # full 6000-iter trace
-        "mcmc_w2":         model.mcmc_w2,
-        "mcmc_sigma2_eta": model.mcmc_sigma2_eta,
-        "mcmc_beta0":      model.mcmc_beta0,
-        "loglik_all":      model.loglik_y,           # full 6000-iter log-likelihood
-        "loglik_samples":  model.loglik_y[BURNIN_CUTOFF:],  # post-burnin window
-        "post_est":        post_res,
-        "accu":            my_accu,
-        "subject_id":      args.subject_id,
-        "chain_id":        args.chain_id,
-        "burnin_cutoff":   BURNIN_CUTOFF,
-        "iter_range":      f"1-{MCMC_SAMPLE}",
+        "mcmc_w1":        model.mcmc_w1,            # full 6000-iter trace
+        "mcmc_beta0":     model.mcmc_beta0,
+        "loglik_all":     model.loglik_y,            # full 6000-iter log-likelihood
+        "loglik_samples": model.loglik_y[BURNIN_CUTOFF:],   # post-burnin window
+        "post_est":       post_res,
+        "accu":           my_accu,
+        "subject_id":     args.subject_id,
+        "chain_id":       args.chain_id,
+        "burnin_cutoff":  BURNIN_CUTOFF,
+        "iter_range":     f"1-{MCMC_SAMPLE}",
     }
     save_pickle(samples, out_path)
 

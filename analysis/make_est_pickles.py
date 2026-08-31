@@ -21,7 +21,7 @@ import numpy as np
 import torch
 import mat73
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import strange_funcs
 from model.utils import load_pickle
 
@@ -140,7 +140,7 @@ def main():
         print("Need --subject_id or SLURM_ARRAY_TASK_ID"); sys.exit(1)
 
     os.makedirs(args.out_dir, exist_ok=True)
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     sid       = args.subject_id
     is_sirtgp = args.model in ("sirtgp", "sirtgp_logit")

@@ -29,7 +29,7 @@ CKPT_DIR=${2:?Usage: sbatch submit_analyze.sh <model> <ckpt_dir> <data_dir> [out
 DATA_DIR=${3:?Usage: sbatch submit_analyze.sh <model> <ckpt_dir> <data_dir> [out_dir]}
 OUT_DIR=${4:-results}
 
-WORK_DIR=${WORK_DIR:-$(dirname "$(realpath "$0")")}
+WORK_DIR=${WORK_DIR:-$(dirname "$(dirname "$(realpath "$0")")")}
 
 mkdir -p logs "$OUT_DIR"
 
@@ -48,7 +48,7 @@ BURNIN=${BURNINS[$COMBO_IDX]}
 END=${ENDS[$COMBO_IDX]}
 
 echo "Model=$MODEL Subject=$SUBJECT_ID Burnin=$BURNIN End=$END"
-python analyze_burnin_windows.py \
+python analysis/analyze_burnin_windows.py \
     --model      "$MODEL"      \
     --burnin     "$BURNIN"     \
     --end        "$END"        \

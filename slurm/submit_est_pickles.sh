@@ -28,7 +28,7 @@ DATA_DIR=${2:?Usage: sbatch submit_est_pickles.sh <model> <data_dir> <ckpt_base_
 CKPT_BASE_DIR=${3:?Usage: sbatch submit_est_pickles.sh <model> <data_dir> <ckpt_base_dir> [out_dir]}
 OUT_DIR=${4:-results/est_pickles}
 
-WORK_DIR=${WORK_DIR:-$(dirname "$(realpath "$0")")}
+WORK_DIR=${WORK_DIR:-$(dirname "$(dirname "$(realpath "$0")")")}
 
 mkdir -p logs "$OUT_DIR"
 
@@ -38,7 +38,7 @@ module load pytorch/1.12.1
 cd "$WORK_DIR"
 
 echo "Model=$MODEL Subject=$SLURM_ARRAY_TASK_ID"
-python make_est_pickles.py \
+python analysis/make_est_pickles.py \
     --model         "$MODEL"              \
     --data_dir      "$DATA_DIR"           \
     --ckpt_base_dir "$CKPT_BASE_DIR"      \
