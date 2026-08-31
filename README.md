@@ -43,19 +43,19 @@ Submit SLURM array jobs (55 subjects x 3 chains = 165 tasks):
 
 ```bash
 sbatch --account=<account> --partition=<partition> \
-       slurm/submit_mcmc.sh si_rtgp_probit /path/to/data /path/to/results
+       slurm/submit_mcmc.sh sirtgp_probit /path/to/data /path/to/results
 ```
 
 Or run a single chain directly:
 
 ```bash
-python run/run_si_rtgp_probit.py \
+python run/run_sirtgp_probit.py \
     --subject_id 1 --chain_id 0 \
     --data_dir /path/to/data \
     --out_dir  /path/to/results
 ```
 
-Available models: `si_rtgp_probit`, `rtgp_probit`, `si_rtgp_logit`, `rtgp_logit`
+Available models: `sirtgp_probit`, `rtgp_probit`, `sirtgp_logit`, `rtgp_logit`
 
 Each run produces:
 - A **checkpoint file** saved every 1000 iterations, allowing the job to resume if interrupted
@@ -67,13 +67,13 @@ Compute Gelman-Rubin R-hat convergence diagnostics and posterior predictive clas
 
 ```bash
 sbatch --account=<account> --partition=<partition> \
-       slurm/submit_analyze.sh si_rtgp_probit \
-       /path/to/results/real_si_rtgp_xi1_6k_checkpoint \
+       slurm/submit_analyze.sh sirtgp_probit \
+       /path/to/results/real_sirtgp_xi1_6k_checkpoint \
        /path/to/data \
        results
 ```
 
-Each output CSV (`results/burnin{B}_end{E}_s{id}_si_rtgp_probit.csv`) contains per-subject rows with:
+Each output CSV (`results/burnin{B}_end{E}_s{id}_sirtgp_probit.csv`) contains per-subject rows with:
 - R-hat for w1 (signal weight), w2 (interaction weight, SI-RTGP only), and log p(y|theta)
 - Posterior mean of w1 and w2 for each chain
 - Classification accuracy on the test set for each chain and the chain-averaged prediction
@@ -86,13 +86,13 @@ Generate per-chain `.pickle` result files:
 
 ```bash
 sbatch --account=<account> --partition=<partition> \
-       slurm/submit_est_pickles.sh si_rtgp \
+       slurm/submit_est_pickles.sh sirtgp \
        /path/to/data \
        /path/to/results \
        results/est_pickles
 ```
 
-Available models: `si_rtgp`, `rtgp`, `si_rtgp_logit`, `rtgp_logit`
+Available models: `sirtgp`, `rtgp`, `sirtgp_logit`, `rtgp_logit`
 
 Each output file (`s{id}_chain{c}_{MODEL}_burnin{B}_est.pickle`) contains:
 - `post_est`: tuple of 12 posterior means -- beta, eta, beta_hat, eta_hat, threshold weights for beta and eta, w1, w2, sigma2_eta, sigma2_e, xisq, beta0
@@ -111,9 +111,9 @@ model/
     helper.py / utils.py   Supporting functions
 
 run/
-    run_si_rtgp_probit.py  Run one SI-RTGP probit chain
+    run_sirtgp_probit.py   Run one SI-RTGP probit chain
     run_rtgp_probit.py     Run one RTGP probit chain
-    run_si_rtgp_logit.py   Run one SI-RTGP logit chain
+    run_sirtgp_logit.py    Run one SI-RTGP logit chain
     run_rtgp_logit.py      Run one RTGP logit chain
 
 analysis/
