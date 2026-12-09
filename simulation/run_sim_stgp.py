@@ -1,0 +1,142 @@
+"""
+Fit the soft-thresholded GP baselines to every replicate of one simulation setting.
+
+Methods:
+  SISTGP : STGP with channel-interaction term
+  SSTGP  : STGP without interaction term
+
+Usage:
+    python simulation/run_sim_stgp.py 3.0 20 9 --method SSTGP --n_sim 50 --process 10
+
+Input:  <data_dir>/sim_pr_{pr}_sig2_{sigma_2}_tau2_{tau_2}.pickle   (from gen_sim_data.py)
+Output: <out_dir>/sim_pr_{pr}_sig2_{sigma_2}_tau2_{tau_2}_{method}.pickle
+        <out_dir>/sim_accuracy.csv   (appends one row)
+
+STGP builds its GP basis with the R package BayesGPfit, so no basis file is needed.
+"""
+
+import os, sys, argparse, csv, random
+import multiprocessing as mp
+from functools import partial
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+import numpy as np
+import torch
+import rpy2.robjects as ro
+
+import strange_funcs
+import model.helper as hp
+import model.STGP_probit as stgp
+from model.utils import save_pickle, load_pickle
+
+S = 5
+K, T = hp.beta.shape[0], hp.beta.shape[2]
+METHODS = ["SSTGP", "SISTGP"]
+
+
+def set_seed(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    ro.r("set.seed({})".format(seed))
+
+
+def get_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("peak_ratio", type=float)
+    p.add_argument("sigma_2", type=int)
+    p.add_argument("tau_2", type=int)
+    p.add_argument("--method", choices=METHODS, default="SSTGP")
+    p.add_argument("--n_sim", type=int, default=50)
+    p.add_argument("--process", type=int, default=1, help="parallel worker processes")
+    p.add_argument("--poly", type=int, default=10)
+    p.add_argument("--a", type=float, default=0.01)
+    p.add_argument("--b", type=int, default=50)
+    p.add_argument("--first_burnin", type=int, default=8000)
+    p.add_argument("--second_burnin", type=int, default=0)
+    p.add_argument("--mcmc_sample", type=int, default=2000)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--data_dir", default=os.path.join(REPO, "data", "sim"))
+    p.add_argument("--out_dir", default=os.path.join(REPO, "results", "sim"))
+    return p.parse_args()
+
+
+def to_tkn(X):
+    """(n, K*T) channel-major -> (T, K, n) tensor, the layout STGP expects."""
+    n = X.shape[0]
+    return torch.from_numpy(np.reshape(X.transpose(), (T, K, n), order="F")).float()
+
+
+def fit(i, sim_data, args):
+    set_seed(args.seed)
+    data = sim_data[i]
+    X_train  = to_tkn(data["X_train"])
+    X_test   = to_tkn(data["X_test"])
+    X0_train = torch.from_numpy(data["X0_train"]).float()   # (n, V); transposed by the model
+    X0_test  = torch.from_numpy(data["X0_test"]).float().t() # (V, n) for predict_score
+    y_train  = torch.from_numpy(data["Y_train"]).float()
+    y_test   = data["Y_test"].reshape(-1, S, 2, 6)
+
+    model = stgp.STGP_probit(y_train, X_train, X0_train,
+                             poly_degree=args.poly, a=args.a, b=args.b,
+                             lr=0.001, tausq=1, grid_step=20,
+                             first_burnin=args.first_burnin, second_burnin=args.second_burnin,
+                             mcmc_sample=args.mcmc_sample,
+                             step_adjust_accept=100, maxiter_adjust_accept=50000,
+                             target_accept=0.60)
+    if args.method == "SSTGP":
+        model.sstgp_fit()
+    else:
+        model.sistgp_fit()
+
+    ypred = model.predict_score(X_test, X0_test).reshape(-1, S, 2, 6)
+    accu = strange_funcs.evaluate_chr_accu(ypred.numpy(), y_test)
+    print(f"replicate {i} finished: {np.round(accu, 3)}")
+    return {"accuracy": accu, "logll": model.loglik_y, "post_res": model.post_means()}
+
+
+def run_replicates(func, n_sim, process):
+    """Run func(i) for each replicate, serially or in `process` spawned workers.
+
+    Workers are started with 'spawn' so each gets its own embedded R, and are
+    limited to one BLAS/OpenMP thread each: otherwise every worker grabs all
+    cores of the node and the run stalls (seen with STGP on a 72-core node).
+    """
+    if process <= 1:
+        return [func(i) for i in range(n_sim)]
+    for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        os.environ[var] = "1"          # inherited by the spawned workers
+    with mp.get_context("spawn").Pool(processes=process) as pool:
+        return pool.map(func, range(n_sim))
+
+
+def main():
+    args = get_args()
+    setting = f"sim_pr_{args.peak_ratio}_sig2_{args.sigma_2}_tau2_{args.tau_2}"
+    data_path = os.path.abspath(os.path.join(args.data_dir, f"{setting}.pickle"))
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    os.chdir(REPO)
+
+    sim_data = load_pickle(data_path)["sim_data"]
+    result = run_replicates(partial(fit, sim_data=sim_data, args=args), args.n_sim, args.process)
+
+    save_pickle(result, os.path.join(out_dir, f"{setting}_{args.method}.pickle"))
+
+    accu = np.array([r["accuracy"] for r in result])
+    mean, sd = accu.mean(0).round(3), accu.std(0).round(3)
+    print(f"{args.method} mean accuracy: {mean}  sd: {sd}")
+
+    eval_path = os.path.join(out_dir, "sim_accuracy.csv")
+    new_file = not os.path.exists(eval_path)
+    with open(eval_path, "a", newline="") as f:
+        w = csv.writer(f)
+        if new_file:
+            w.writerow(["setting", "method", "char_accuracy_mean", "char_accuracy_sd"])
+        w.writerow([setting, args.method, list(mean), list(sd)])
+
+
+if __name__ == "__main__":
+    main()

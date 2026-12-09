@@ -1,4 +1,6 @@
-data/
+data/*
+!data/rtgp_basis_a0.01_b50_deg10_T40.dat
+!data/rtgp_lambda_a0.01_b50_deg10_T40.dat
 results/
 evals/
 .idea/

@@ -123,6 +123,64 @@ Use `--methods` to run a subset, e.g. `--methods LR SWLDA`. Each output file (`r
 
 ---
 
+## Simulation Study
+
+Simulated P300 speller data follow the design in the Supplement: R = 19 characters ("THE_QUICK_BROWN_FOX" on a 6 x 6 speller), S = 5 sequences of J = 12 flashes, K = 6 channels and T = 40 time points, for both training and test sets. Each flash is
+
+```
+X = alpha_target/nontarget + sqrt(sigma_2) * white noise + sqrt(tau_2) * channel-correlated noise
+```
+
+with correlation matrix `Sigma1` for target flashes and `Sigma0` otherwise (`model/helper.py`). Channels 1-4 carry signal, and the peak ratio alpha is the ratio of target to nontarget peak height on those channels. Each setting has 50 replicates. The paper varies one factor at a time around the baseline alpha = 2.5, sigma_2 = 20, tau_2 = 9:
+
+| alpha | sigma_2 | tau_2 |
+|---|---|---|
+| 2.5, 3.0, 3.5 | 20 | 9 |
+| 2.5 | 20, 25, 40 | 9 |
+| 2.5 | 20 | 1, 4, 9 |
+
+All commands are run from the repository root. By default, data are written to `data/sim/` and results to `results/sim/`. GP basis: `poly=10, a=0.01, b=50`; MCMC: 8000 burn-in iterations and 2000 samples.
+
+### 1. Generate Data
+
+```bash
+python simulation/gen_sim_data.py 19 5 <alpha> <sigma_2> <tau_2> --n_sim 50
+```
+
+### 2. Fit Methods
+
+```bash
+python simulation/run_sim_rtgp.py 2.5 20 9 --method SIRTGP_probit --process 10
+python simulation/run_sim_stgp.py 2.5 20 9 --method SSTGP         --process 10
+python simulation/run_sim_ml.py   2.5 20 9                          --process 10
+```
+
+- `run_sim_rtgp.py`: `SIRTGP_probit`, `SIRTGP_logit` (SI-RTGP) and `SRTGP_probit`, `SRTGP_logit` (RTGP, no interaction term)
+- `run_sim_stgp.py`: `SSTGP` (STGP-P in the paper) and `SISTGP`
+- `run_sim_ml.py`: LR, SVC, RF, XGBoost, EEGNet and SWLDA; requires `pip install -r requirements-ml.txt`
+
+Replicates run in parallel with `--process` worker processes. Each run saves `results/sim/sim_pr_{alpha}_sig2_{sigma_2}_tau2_{tau_2}_{method}.pickle` and appends a summary row to `results/sim/sim_accuracy.csv`.
+
+Or submit with SLURM (from the repository root):
+
+```bash
+sbatch --account=<account> --partition=<partition> slurm/submit_sim_data.sh 2.5 20 9
+sbatch --account=<account> --partition=<partition> slurm/submit_sim.sh SIRTGP_probit 2.5 20 9
+```
+
+`slurm/submit_sim.sh` accepts any method above, or `ML` for all machine-learning baselines.
+
+### 3. Summarize
+
+```bash
+python simulation/summarize_sim.py --selection 2.5 20 9
+```
+
+- **Prediction accuracy**: character-level accuracy using the first 1-5 sequences; Mean and SD are computed over the 50 replicates and sequences 1-5. Accuracy using all 5 sequences is also reported.
+- **Selection accuracy**: ESWR and EEWR per channel for SI-RTGP (non-zero median-probability-model estimate of beta, i.e. posterior inclusion probability > 0.5) and SWLDA (non-zero weight).
+
+---
+
 ## Repository Structure
 
 ```
@@ -130,6 +188,7 @@ model/
     SIRTGP_probit.py       SI-RTGP and RTGP with probit link
     SIRTGP_logit.py        SI-RTGP and RTGP with logit link
     helper.py / utils.py   Supporting functions
+    STGP_probit.py         STGP baseline (simulation)
     swlda.py / stepwise.py SWLDA baseline
     EEGModels.py           EEGNet baseline
 
@@ -149,8 +208,19 @@ slurm/
     submit_analyze.sh          Array job for convergence diagnostics (21 windows x 55 subjects = 1155 tasks)
     submit_est_pickles.sh      Array job for result file generation (55 tasks)
     submit_ml.sh               Array job for the machine-learning baselines (55 tasks)
+    submit_sim_data.sh         Generate simulated data for one setting
+    submit_sim.sh              Fit one method to one simulation setting
+
+simulation/
+    sim_data.py                Data-generating model
+    gen_sim_data.py            Generate train/test replicates for one setting
+    run_sim_rtgp.py            SI-RTGP and RTGP (probit and logit)
+    run_sim_stgp.py            STGP baselines
+    run_sim_ml.py              Machine-learning baselines
+    summarize_sim.py           Prediction and selection accuracy tables
 
 strange_funcs.py       EEG preprocessing and accuracy evaluation
+data/                  GP basis files for the simulations (EEG data not included)
 ```
 
 ---
