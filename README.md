@@ -100,6 +100,27 @@ Each output file (`s{id}_chain{c}_{MODEL}_burnin{B}_est.pickle`) contains:
 - `method`: model name string
 - `accu`: classification accuracy curve across the 15 stimulus sequences
 
+### 4. Run Competing Methods
+
+Fit the machine-learning baselines (LR, SVC, RF, XGBoost, EEGNet, SWLDA) for each subject (55 tasks):
+
+```bash
+pip install -r requirements-ml.txt
+
+sbatch --account=<account> --partition=<partition> \
+       slurm/submit_ml.sh /path/to/data /path/to/results
+```
+
+Or run a single subject directly:
+
+```bash
+python run/run_ml.py --subject_id 1 \
+    --data_dir /path/to/data \
+    --out_dir  /path/to/results
+```
+
+Use `--methods` to run a subset, e.g. `--methods LR SWLDA`. Each output file (`real_ml/s{id}_{method}.pickle`) contains the classification accuracy curve across the 15 stimulus sequences. SVC is a linear SVM fitted with stochastic gradient descent (`SGDClassifier`, hinge loss); see `run/run_ml.py` for all hyperparameters.
+
 ---
 
 ## Repository Structure
@@ -109,12 +130,15 @@ model/
     SIRTGP_probit.py       SI-RTGP and RTGP with probit link
     SIRTGP_logit.py        SI-RTGP and RTGP with logit link
     helper.py / utils.py   Supporting functions
+    swlda.py / stepwise.py SWLDA baseline
+    EEGModels.py           EEGNet baseline
 
 run/
     run_sirtgp_probit.py   Run one SI-RTGP probit chain
     run_rtgp_probit.py     Run one RTGP probit chain
     run_sirtgp_logit.py    Run one SI-RTGP logit chain
     run_rtgp_logit.py      Run one RTGP logit chain
+    run_ml.py              Run the machine-learning baselines for one subject
 
 analysis/
     analyze_burnin_windows.py   Convergence diagnostics and accuracy for any [burnin, end) window
@@ -124,6 +148,7 @@ slurm/
     submit_mcmc.sh             Array job for MCMC (55 subjects x 3 chains = 165 tasks)
     submit_analyze.sh          Array job for convergence diagnostics (21 windows x 55 subjects = 1155 tasks)
     submit_est_pickles.sh      Array job for result file generation (55 tasks)
+    submit_ml.sh               Array job for the machine-learning baselines (55 tasks)
 
 strange_funcs.py       EEG preprocessing and accuracy evaluation
 ```
