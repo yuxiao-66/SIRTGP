@@ -121,6 +121,19 @@ python run/run_ml.py --subject_id 1 \
 
 Use `--methods` to run a subset, e.g. `--methods LR SWLDA`. Each output file (`real_ml/s{id}_{method}.pickle`) contains the classification accuracy curve across the 15 stimulus sequences. SVC is a linear SVM fitted with stochastic gradient descent (`SGDClassifier`, hinge loss); see `run/run_ml.py` for all hyperparameters.
 
+### 5. Compute Accuracy Curves
+
+Compute the character accuracy after 1-15 stimulus sequences for each subject and chain, from the MCMC checkpoints, for two posterior windows: all 6000 iterations (`burnin=0`) and the last 1000 (`burnin=5000`):
+
+```bash
+sbatch --account=<account> --partition=<partition> \
+       slurm/submit_accu_curves.sh sirtgp /path/to/data /path/to/results
+```
+
+Available models: `sirtgp`, `rtgp`, `sirtgp_logit`, `rtgp_logit`
+
+**Precomputed output is included** in `output/real/accu_curves/` (55 subjects x 4 models), so tables and figures can be reproduced without rerunning the MCMC. Each file `s{id}_{model}_accu_curve.csv` has one row per window and chain, with columns `subject, model, burnin, end, source, seq_1, ..., seq_15`.
+
 ---
 
 ## Simulation Study
@@ -202,12 +215,14 @@ run/
 analysis/
     analyze_burnin_windows.py   Convergence diagnostics and accuracy for any [burnin, end) window
     make_est_pickles.py         Generate per-chain posterior estimate files
+    compute_accu_curves.py      Per-chain accuracy curves over 15 sequences
 
 slurm/
     submit_mcmc.sh             Array job for MCMC (55 subjects x 3 chains = 165 tasks)
     submit_analyze.sh          Array job for convergence diagnostics (21 windows x 55 subjects = 1155 tasks)
     submit_est_pickles.sh      Array job for result file generation (55 tasks)
     submit_ml.sh               Array job for the machine-learning baselines (55 tasks)
+    submit_accu_curves.sh      Array job for accuracy curves (55 tasks)
     submit_sim_data.sh         Generate simulated data for one setting
     submit_sim.sh              Fit one method to one simulation setting
 
@@ -221,6 +236,7 @@ simulation/
 
 strange_funcs.py       EEG preprocessing and accuracy evaluation
 data/                  GP basis files for the simulations (EEG data not included)
+output/real/accu_curves/   Precomputed real-data accuracy curves (SI-RTGP and RTGP, probit and logit)
 ```
 
 ---
